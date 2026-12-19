@@ -10,7 +10,6 @@ sw.js               funcionamento offline (aumente VERSION ao publicar mudanças
 css/app.css         visual
 js/app.js           lógica
 js/seed.js          repertório inicial (usado na primeira abertura)
-vendor/Sortable.min.js  arrastar e soltar
 icons/              ícones
 ```
 

@@ -1,5 +1,5 @@
 /* Repertório — gerenciador de repertório para apresentações ao vivo.
-   Sem dependências além do SortableJS (arrastar e soltar). Dados salvos no localStorage. */
+   Sem dependências externas. Dados salvos no localStorage. */
 (() => {
   'use strict';
 
@@ -44,9 +44,7 @@
 
   // ---------- Estado ----------
   let state = load();
-  let ui = { search: '', cat: '', key: '', editing: false };
-  let player = null; // { ids, index, blockId }
-  let sortables = [];
+  let ui = { search: '', cat: '', key: '', open: null };
 
   function seedState() {
     const s = JSON.parse(JSON.stringify(window.SEED || { songs: [], blocks: [], categories: [] }));
@@ -118,8 +116,6 @@
   // ---------- Renderização principal ----------
   function render() {
     renderTabs();
-    sortables.forEach((s) => s.destroy());
-    sortables = [];
     if (state.current === ALL) renderAll(); else renderBlock(block(state.current));
   }
 
@@ -139,17 +135,89 @@
 
   function rowHTML(m, i, opts) {
     const played = opts.played && opts.played.includes(m.id);
-    return `<li class="row ${played ? 'played' : ''}" data-id="${esc(m.id)}">
-      ${opts.number ? `<span class="num">${played ? '✓' : i + 1}</span>` : ''}
-      <div class="body" data-open="${esc(m.id)}">
-        <div class="t">${esc(m.title)}</div>
-        <div class="a">${esc(m.artist)}</div>
-        ${has(m.lyrics) ? `<div class="l">${esc(firstLine(m.lyrics))}</div>` : ''}
+    const open = ui.open === m.id;
+    return `<li class="row ${played ? 'played' : ''} ${open ? 'open' : ''}" data-id="${esc(m.id)}">
+      <div class="row-main">
+        ${opts.number ? `<span class="num">${played ? '✓' : i + 1}</span>` : ''}
+        <div class="body" data-toggle="${esc(m.id)}">
+          <div class="t">${esc(m.title)}</div>
+          <div class="a">${esc(m.artist)}</div>
+          ${has(m.lyrics) ? `<div class="l">${esc(firstLine(m.lyrics))}</div>` : ''}
+        </div>
+        ${keyBadge(m.key)}
+        <button class="more" data-more="${esc(m.id)}" aria-label="Opções">${I.more}</button>
+        ${opts.drag ? `<span class="handle" aria-label="Arrastar para reordenar">${I.grip}</span>` : ''}
       </div>
-      ${keyBadge(m.key)}
-      <button class="more" data-more="${esc(m.id)}" aria-label="Opções">${I.more}</button>
-      ${opts.drag ? `<span class="handle" aria-label="Arrastar">${I.grip}</span>` : ''}
+      ${open ? `<div class="expand">
+        <div class="x-lyrics ${has(m.lyrics) ? '' : 'na'}" data-toggle="${esc(m.id)}">${has(m.lyrics) ? esc(m.lyrics) : 'Início não informado'}</div>
+        ${m.aliases && m.aliases.length ? `<div class="x-alias">Também conhecida como: ${esc(m.aliases.join(', '))}</div>` : ''}
+        <div class="x-actions">
+          ${opts.block
+            ? `<button class="big" data-x="unplayed" data-id="${esc(m.id)}">${I.undo} Não tocada</button><button class="big go" data-x="played" data-id="${esc(m.id)}">${I.check} Tocada</button>`
+            : `<button class="big" data-x="add" data-id="${esc(m.id)}">${I.add} Adicionar</button><button class="big" data-x="edit" data-id="${esc(m.id)}">${I.edit} Editar</button>`}
+        </div>
+      </div>` : ''}
     </li>`;
+  }
+
+  // Arrastar e soltar feito para toque (iPhone) e mouse.
+  function enableDrag(list, onDone) {
+    list.querySelectorAll('.handle').forEach((h) => {
+      h.addEventListener('touchstart', (e) => { e.preventDefault(); begin(h.closest('li'), e.touches[0].clientY, true); }, { passive: false });
+      h.addEventListener('mousedown', (e) => { e.preventDefault(); begin(h.closest('li'), e.clientY, false); });
+    });
+    function begin(row, y0, touch) {
+      const rows = [...list.children];
+      const from = rows.indexOf(row);
+      const sc = list.closest('.sheet') || document.scrollingElement;
+      const s0 = sc.scrollTop;
+      const tops = rows.map((r) => r.getBoundingClientRect().top + s0);
+      const hs = rows.map((r) => r.offsetHeight);
+      const h = hs[from];
+      let lastY = y0, to = from, raf = 0;
+      row.classList.add('dragging');
+      list.classList.add('drag-on');
+      const move = () => {
+        const dy = lastY - y0 + (sc.scrollTop - s0);
+        row.style.transform = `translateY(${dy}px)`;
+        const center = tops[from] + h / 2 + dy;
+        to = 0;
+        rows.forEach((r, i) => { if (i !== from && tops[i] + hs[i] / 2 < center) to++; });
+        rows.forEach((r, i) => {
+          if (i === from) return;
+          const sh = from < i && i <= to ? -h : to <= i && i < from ? h : 0;
+          r.style.transform = sh ? `translateY(${sh}px)` : '';
+        });
+      };
+      const tick = () => {
+        const box = sc === document.scrollingElement ? { top: $('#tabs').getBoundingClientRect().bottom, bottom: window.innerHeight } : sc.getBoundingClientRect();
+        let v = 0;
+        if (lastY < box.top + 50) v = -Math.ceil((box.top + 50 - lastY) / 5);
+        else if (lastY > box.bottom - 90) v = Math.ceil((lastY - (box.bottom - 90)) / 5);
+        if (v) { const before = sc.scrollTop; sc.scrollTop += v; if (sc.scrollTop !== before) move(); }
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+      const onMove = (e) => { if (e.cancelable) e.preventDefault(); lastY = (e.touches ? e.touches[0] : e).clientY; move(); };
+      const onEnd = () => {
+        cancelAnimationFrame(raf);
+        document.removeEventListener(touch ? 'touchmove' : 'mousemove', onMove);
+        document.removeEventListener(touch ? 'touchend' : 'mouseup', onEnd);
+        document.removeEventListener('touchcancel', onEnd);
+        rows.forEach((r) => { r.style.transform = ''; });
+        row.classList.remove('dragging');
+        list.classList.remove('drag-on');
+        if (to !== from) {
+          const ids = rows.map((r) => r.dataset.id);
+          const [x] = ids.splice(from, 1);
+          ids.splice(to, 0, x);
+          onDone(ids);
+        }
+      };
+      document.addEventListener(touch ? 'touchmove' : 'mousemove', onMove, { passive: false });
+      document.addEventListener(touch ? 'touchend' : 'mouseup', onEnd);
+      if (touch) document.addEventListener('touchcancel', onEnd);
+    }
   }
 
   function renderBlock(b) {
@@ -168,23 +236,38 @@
           <button class="pill" data-act="block-menu" aria-label="Opções do bloco">${I.more}</button>
         </div>
       </div>
-      ${songs.length ? `<ul class="list" id="block-list">${songs.map((m, i) => rowHTML(m, i, { number: true, drag: true, played: b.played })).join('')}</ul>`
+      ${songs.length ? `<ul class="list" id="block-list">${songs.map((m, i) => rowHTML(m, i, { number: true, drag: true, block: true, played: b.played })).join('')}</ul>
+        <p class="hint">Toque na música para ver o início da letra · segure ⠿ e arraste para reordenar</p>`
         : `<div class="empty"><b>Bloco vazio</b>Adicione músicas pela aba <i>Todas</i> ou pelo botão abaixo.</div>`}
       <button class="fab secondary" data-act="add-to-block">${I.plus} Músicas</button>
-      ${songs.length ? `<button class="fab" data-act="start">${I.play} ${playedN && playedN < songs.length ? 'Continuar' : 'Começar'}</button>` : ''}
+      ${songs.length && playedN < songs.length ? `<button class="fab" data-act="start">${I.play} ${playedN ? 'Próxima' : 'Começar'}</button>` : ''}
     `;
     const list = $('#block-list');
-    if (list && window.Sortable) {
-      sortables.push(Sortable.create(list, {
-        handle: '.handle', animation: 160, forceFallback: true, fallbackTolerance: 3,
-        ghostClass: 'ghost', chosenClass: 'chosen', scroll: true, bubbleScroll: true, scrollSensitivity: 90,
-        onEnd: () => {
-          b.songIds = [...list.children].map((li) => li.dataset.id);
-          save();
-          [...list.children].forEach((li, i) => { const n = $('.num', li); if (n && !li.classList.contains('played')) n.textContent = i + 1; });
-        },
-      }));
-    }
+    if (list) enableDrag(list, (ids) => { b.songIds = ids; save(); render(); });
+  }
+
+  function scrollToRow(id, center) {
+    const li = document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
+    if (!li) return;
+    const top = li.getBoundingClientRect().top;
+    const minTop = $('#tabs').getBoundingClientRect().bottom + 8;
+    const maxBottom = window.innerHeight - 100;
+    const bottom = li.getBoundingClientRect().bottom;
+    if (center) window.scrollBy({ top: top - minTop - 60, behavior: 'smooth' });
+    else if (bottom > maxBottom) window.scrollBy({ top: Math.min(bottom - maxBottom, top - minTop), behavior: 'smooth' });
+    else if (top < minTop) window.scrollBy({ top: top - minTop, behavior: 'smooth' });
+  }
+
+  function toggleOpen(id) {
+    ui.open = ui.open === id ? null : id;
+    if (state.current === ALL) renderResults(); else render();
+    if (ui.open) scrollToRow(id, false);
+  }
+
+  function nextUnplayed(b, afterId) {
+    const start = afterId ? b.songIds.indexOf(afterId) + 1 : 0;
+    for (let i = start; i < b.songIds.length; i++) if (!b.played.includes(b.songIds[i])) return b.songIds[i];
+    return b.songIds.find((id) => !b.played.includes(id)) || null;
   }
 
   function filteredSongs() {
@@ -253,9 +336,7 @@
     $('#sheet').classList.add('hidden');
     $('#sheet-backdrop').classList.add('hidden');
     $('#sheet').innerHTML = '';
-    if (sheetSortable) { sheetSortable.destroy(); sheetSortable = null; }
   }
-  let sheetSortable = null;
 
   function confirmSheet(title, text, okLabel, danger) {
     return new Promise((resolve) => {
@@ -290,7 +371,6 @@
     const others = state.blocks.filter((b) => !inBlock || b.id !== inBlock.id);
     openSheet(`
       <h3>${esc(m.title)}</h3><p class="sub">${esc(m.artist)} · ${esc(m.key)}</p>
-      <button class="opt" data-o="open">${I.music} Abrir</button>
       <button class="opt" data-o="add">${I.add} Adicionar a um bloco</button>
       ${inBlock && others.length ? `<button class="opt" data-o="move">${I.move} Mover para outro bloco</button>` : ''}
       <button class="opt" data-o="edit">${I.edit} Editar música</button>
@@ -300,7 +380,6 @@
     `, (sh) => {
       sh.querySelectorAll('[data-o]').forEach((b) => b.onclick = async () => {
         const o = b.dataset.o;
-        if (o === 'open') { closeSheet(); openFromContext(id); }
         if (o === 'add') pickBlocks(id);
         if (o === 'move') pickMove(id, inBlock);
         if (o === 'edit') songForm(m);
@@ -443,7 +522,6 @@
           if (state.current !== ALL) block(state.current).songIds.push(n.id);
         }
         save(); closeSheet(); render();
-        if (player) renderPlayer();
         toast(isNew ? 'Música adicionada' : 'Música atualizada');
       };
     });
@@ -463,7 +541,7 @@
       sh.querySelectorAll('[data-o]').forEach((btn) => btn.onclick = async () => {
         const o = btn.dataset.o;
         if (o === 'add') addToBlock();
-        if (o === 'reset') { b.played = []; save(); closeSheet(); render(); toast('Bloco resetado'); }
+        if (o === 'reset') { b.played = []; ui.open = null; save(); closeSheet(); render(); toast('Bloco resetado'); }
         if (o === 'rename') { const n = await promptSheet('Renomear bloco', 'Nome', b.name); if (n) { b.name = n; save(); render(); } }
         if (o === 'order') settings();
         if (o === 'delete') deleteBlock(b);
@@ -529,13 +607,9 @@
       <button class="opt danger" data-o="restore">${I.reset} Restaurar repertório inicial</button>
       <p class="note">Meu Repertório · ${state.songs.length} músicas · ${state.blocks.length} blocos</p>
     </div>`, (sh) => {
-      sheetSortable = Sortable.create($('#mgr-blocks', sh), {
-        handle: '.handle', animation: 160, forceFallback: true, fallbackTolerance: 3, ghostClass: 'ghost',
-        onEnd: () => {
-          const order = [...$('#mgr-blocks', sh).children].map((li) => li.dataset.id);
-          state.blocks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-          save(); renderTabs();
-        },
+      enableDrag($('#mgr-blocks', sh), (order) => {
+        state.blocks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        save(); render(); settings();
       });
       sh.querySelectorAll('[data-rename]').forEach((btn) => btn.onclick = async () => {
         const b = block(btn.dataset.rename);
@@ -580,7 +654,7 @@
         if (o === 'import') $('#file-import').click();
         if (o === 'restore') {
           const ok = await confirmSheet('Restaurar repertório inicial?', 'Apaga suas alterações (blocos, edições e músicas novas) e volta à lista original. Exporte um backup antes, se quiser guardar.', 'Restaurar', true);
-          if (ok) { state = seedState(); save(); ui = { search: '', cat: '', key: '' }; render(); toast('Repertório restaurado'); }
+          if (ok) { state = seedState(); save(); ui = { search: '', cat: '', key: '', open: null }; render(); toast('Repertório restaurado'); }
         }
       });
     });
@@ -664,153 +738,39 @@
     return out;
   }
 
-  // ---------- Tela grande / apresentação ----------
-  function openFromContext(id, startIndex) {
-    if (state.current !== ALL) {
-      const b = block(state.current);
-      player = { ids: b.songIds.slice(), index: startIndex ?? b.songIds.indexOf(id), blockId: b.id };
-    } else {
-      const ids = filteredSongs().map((m) => m.id);
-      player = { ids, index: Math.max(0, ids.indexOf(id)), blockId: null };
-    }
-    renderPlayer();
-    $('#player').classList.remove('hidden');
-    history.pushState({ player: 1 }, '');
-  }
-
-  function startBlock() {
-    const b = block(state.current);
-    const firstUnplayed = b.songIds.findIndex((id) => !b.played.includes(id));
-    openFromContext(null, firstUnplayed === -1 ? 0 : firstUnplayed);
-  }
-
-  function closePlayer(fromPop) {
-    if (!player) return;
-    player = null;
-    $('#player').classList.add('hidden');
-    $('#player').innerHTML = '';
-    if (!fromPop && history.state && history.state.player) history.back();
-    render();
-  }
-
-  function renderPlayer() {
-    if (!player) return;
-    const b = player.blockId ? block(player.blockId) : null;
-    if (b) player.ids = b.songIds.slice();
-    player.ids = player.ids.filter((id) => song(id));
-    if (!player.ids.length) return closePlayer();
-    player.index = Math.min(Math.max(0, player.index), player.ids.length - 1);
-    const m = song(player.ids[player.index]);
-    const played = b && b.played.includes(m.id);
-    const next = song(player.ids[player.index + 1]);
-    const isLast = player.index >= player.ids.length - 1;
-    const p = $('#player');
-    p.innerHTML = `
-      <div class="p-top">
-        <button class="icon-btn" data-p="close" aria-label="Fechar">${I.down}</button>
-        <div class="p-pos">${player.index + 1} de ${player.ids.length}<small>${b ? esc(b.name) : 'Todas'}${b && b.played.length ? ` · ${b.played.length} tocada${b.played.length > 1 ? 's' : ''}` : ''}</small></div>
-        <button class="icon-btn" data-p="edit" aria-label="Editar">${I.edit}</button>
-      </div>
-      <div class="p-main" id="p-main">
-        <div class="p-keyrow">
-          <div class="p-key ${has(m.key) ? '' : 'na'}">${has(m.key) ? esc(m.key) : 'Tom não informado'}</div>
-          <div><div class="p-keylabel">Tom</div><div class="p-cat">${esc(has(m.category) ? m.category : 'Sem categoria')}</div></div>
-        </div>
-        <h2 class="p-title">${esc(m.title)}</h2>
-        <div class="p-artist">${esc(m.artist)}</div>
-        ${m.aliases && m.aliases.length ? `<div class="p-alias">Também conhecida como: ${esc(m.aliases.join(', '))}</div>` : ''}
-        ${played ? `<div class="p-played-tag">${I.check} Tocada</div>` : ''}
-        <div class="p-lyrics ${has(m.lyrics) ? '' : 'na'}">${has(m.lyrics) ? esc(m.lyrics) : 'Início não informado'}</div>
-        <div class="p-next">${next ? `Próxima: <b>${esc(next.title)}</b>${has(next.key) ? ` · ${esc(next.key)}` : ''}` : (b ? 'Última música do bloco' : '')}</div>
-      </div>
-      ${b ? `
-      <div class="p-controls">
-        <button class="big" data-p="unplayed">${I.undo} Não tocada</button>
-        <button class="big go" data-p="played">${I.check} Tocada</button>
-      </div>
-      <div class="p-sub">
-        <button class="p-nav" data-p="prev" ${player.index === 0 ? 'disabled' : ''}>${I.left} Anterior</button>
-        <button class="p-nav" data-p="reset">${I.reset} Resetar bloco</button>
-        <button class="p-nav" data-p="next" ${isLast ? 'disabled' : ''}>Próxima ${I.right}</button>
-      </div>` : `
-      <div class="p-controls">
-        <button class="big" data-p="add">${I.add} Adicionar a bloco</button>
-      </div>
-      <div class="p-sub">
-        <button class="p-nav" data-p="prev" ${player.index === 0 ? 'disabled' : ''}>${I.left} Anterior</button>
-        <span></span>
-        <button class="p-nav" data-p="next" ${isLast ? 'disabled' : ''}>Próxima ${I.right}</button>
-      </div>`}
-    `;
-  }
-
-  function go(d) {
-    if (!player) return;
-    const n = player.index + d;
-    if (n < 0 || n >= player.ids.length) return;
-    player.index = n;
-    renderPlayer();
-  }
-
-  $('#player').addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-p]');
-    if (!t || !player) return;
-    const a = t.dataset.p;
-    const b = player.blockId ? block(player.blockId) : null;
-    const id = player.ids[player.index];
-    if (a === 'close') closePlayer();
-    if (a === 'prev') go(-1);
-    if (a === 'next') go(1);
-    if (a === 'edit') songForm(song(id));
-    if (a === 'add') pickBlocks(id);
-    if (a === 'played' && b) {
-      if (!b.played.includes(id)) b.played.push(id);
-      save();
-      if (player.index < player.ids.length - 1) { player.index++; renderPlayer(); }
-      else { renderPlayer(); toast('Bloco concluído 🎉'); }
-    }
-    if (a === 'unplayed' && b) { b.played = b.played.filter((x) => x !== id); save(); renderPlayer(); }
-    if (a === 'reset' && b) {
-      const ok = await confirmSheet('Resetar bloco?', `Limpa as marcações de tocadas de “${b.name}”. Os outros blocos não mudam.`, 'Resetar');
-      if (ok) { b.played = []; save(); player.index = 0; renderPlayer(); toast('Bloco resetado'); }
-    }
-  });
-
-  // Deslizar para os lados troca de música
-  (() => {
-    let x0 = null, y0 = null;
-    const p = $('#player');
-    p.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-    p.addEventListener('touchend', (e) => {
-      if (x0 === null) return;
-      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-      x0 = null;
-      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) go(dx < 0 ? 1 : -1);
-    }, { passive: true });
-  })();
-
-  window.addEventListener('popstate', () => {
-    if (!$('#sheet').classList.contains('hidden')) closeSheet();
-    if (player) closePlayer(true);
-  });
-
   // ---------- Eventos gerais ----------
   document.addEventListener('click', (e) => {
-    if (e.target.closest('#player') || e.target.closest('#sheet')) return;
+    if (e.target.closest('#sheet')) return;
     const tab = e.target.closest('[data-tab]');
-    if (tab) { state.current = tab.dataset.tab; save(); render(); window.scrollTo(0, 0); return; }
+    if (tab) { state.current = tab.dataset.tab; ui.open = null; save(); render(); window.scrollTo(0, 0); return; }
     const more = e.target.closest('[data-more]');
     if (more) { songMenu(more.dataset.more); return; }
-    const open = e.target.closest('[data-open]');
-    if (open) { openFromContext(open.dataset.open); return; }
+    const tog = e.target.closest('[data-toggle]');
+    if (tog) { toggleOpen(tog.dataset.toggle); return; }
+    const x = e.target.closest('[data-x]');
+    if (x) {
+      const id = x.dataset.id;
+      const b = state.current !== ALL ? block(state.current) : null;
+      if (x.dataset.x === 'played' && b) {
+        if (!b.played.includes(id)) b.played.push(id);
+        save();
+        ui.open = nextUnplayed(b, id);
+        render();
+        if (ui.open) scrollToRow(ui.open, true); else toast('Bloco concluído 🎉');
+      }
+      if (x.dataset.x === 'unplayed' && b) { b.played = b.played.filter((y) => y !== id); save(); render(); }
+      if (x.dataset.x === 'add') pickBlocks(id);
+      if (x.dataset.x === 'edit') songForm(song(id));
+      return;
+    }
     const act = e.target.closest('[data-act]');
     if (!act) return;
     const a = act.dataset.act;
     if (a === 'new-block') newBlock();
     if (a === 'block-menu') blockMenu();
-    if (a === 'reset-block') { const b = block(state.current); b.played = []; save(); render(); toast('Bloco resetado'); }
+    if (a === 'reset-block') { const b = block(state.current); b.played = []; ui.open = null; save(); render(); toast('Bloco resetado'); }
     if (a === 'add-to-block') addToBlock();
-    if (a === 'start') startBlock();
+    if (a === 'start') { const b = block(state.current); ui.open = nextUnplayed(b, null); render(); if (ui.open) scrollToRow(ui.open, true); }
     if (a === 'new-song') songForm(null);
     if (a === 'filter-cat') filterSheet('cat');
     if (a === 'filter-key') filterSheet('key');

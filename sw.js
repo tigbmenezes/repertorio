@@ -1,9 +1,9 @@
 /* Service worker: guarda o app no aparelho para funcionar offline.
    Ao publicar uma versão nova, aumente o número em VERSION. */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'repertorio-' + VERSION;
 const FILES = [
-  './', 'index.html', 'manifest.json', 'css/app.css', 'js/app.js', 'js/seed.js', 'vendor/Sortable.min.js',
+  './', 'index.html', 'manifest.json', 'css/app.css', 'js/app.js', 'js/seed.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 
