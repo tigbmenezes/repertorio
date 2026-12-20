@@ -1,6 +1,6 @@
 /* Service worker: guarda o app no aparelho para funcionar offline.
    Ao publicar uma versão nova, aumente o número em VERSION. */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = 'repertorio-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/app.css', 'js/app.js', 'js/seed.js',
@@ -8,7 +8,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -18,11 +18,11 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Rede primeiro (pega atualizações), cache se estiver offline.
+// Rede primeiro, sempre conferindo se há versão nova; cache se estiver offline.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request.url, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
         return res;

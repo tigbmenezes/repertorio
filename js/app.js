@@ -610,7 +610,7 @@
       <p class="note">Os dados ficam salvos neste aparelho. Faça um backup de vez em quando e guarde em Arquivos/iCloud.</p>
       <div class="sep"></div>
       <button class="opt danger" data-o="restore">${I.reset} Restaurar repertório inicial</button>
-      <p class="note">Meu Repertório · ${state.songs.length} músicas · ${state.blocks.length} blocos</p>
+      <p class="note">Meu Repertório · versão 4 · ${state.songs.length} músicas · ${state.blocks.length} blocos</p>
     </div>`, (sh) => {
       enableDrag($('#mgr-blocks', sh), (order) => {
         state.blocks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
@@ -793,7 +793,21 @@
 
   // ---------- Offline ----------
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+    });
+    // Quando uma versão nova é instalada, recarrega uma vez para usá-la.
+    let reloaded = false;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+    // Ao voltar para o app, confere se há atualização.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
+    });
   }
 
   render();
