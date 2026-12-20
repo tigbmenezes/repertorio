@@ -315,12 +315,17 @@
   function renderResults() {
     const list = filteredSongs();
     const box = $('#all-results');
+    const canDrag = !ui.search && !ui.cat && !ui.key;
     if (!state.songs.length) {
       box.innerHTML = `<div class="empty"><b>Nenhuma música ainda</b>Toque em “+ Música” ou importe um backup em Ajustes.</div>`;
       return;
     }
     box.innerHTML = `<div class="result-count">${list.length} de ${state.songs.length} músicas</div>` +
-      (list.length ? `<ul class="list">${list.map((m, i) => rowHTML(m, i, {})).join('')}</ul>` : `<div class="empty"><b>Nada encontrado</b>Tente outra busca ou limpe os filtros.</div>`);
+      (list.length ? `<ul class="list" id="all-list">${list.map((m, i) => rowHTML(m, i, { drag: canDrag })).join('')}</ul>` +
+        (canDrag ? '<p class="hint">Segure ⠿ e arraste para reordenar a biblioteca</p>' : '<p class="hint">Limpe a busca e os filtros para reordenar</p>')
+        : `<div class="empty"><b>Nada encontrado</b>Tente outra busca ou limpe os filtros.</div>`);
+    const al = $('#all-list');
+    if (al && canDrag) enableDrag(al, (ids) => { state.songs.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)); save(); renderResults(); });
   }
 
   // ---------- Folha inferior ----------

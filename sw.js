@@ -1,6 +1,6 @@
 /* Service worker: guarda o app no aparelho para funcionar offline.
    Ao publicar uma versão nova, aumente o número em VERSION. */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'repertorio-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/app.css', 'js/app.js', 'js/seed.js',
